@@ -20,7 +20,6 @@ models/
 *.pth
 *.safetensors
 *.onnx
-*.mtb
 *.mid
 *.midi
 *.blend

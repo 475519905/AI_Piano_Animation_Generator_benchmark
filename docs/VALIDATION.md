@@ -1,38 +1,28 @@
-# v0.1.0 verification
+# v0.2.0 verification
 
-Date: 2026-11-09. This is verification of the **evaluation implementation**, not a model benchmark.
+Date: 2026-12-15. This documents verification of the **evaluation implementation**, not a model benchmark.
 
-## Local checks
+## Automated checks
 
-- 57 unit/integration tests passed on Python 3.9.6 / NumPy 2.0.2.
-- CLI smoke tests evaluated identical, floating, jitter and wrong-hand synthetic variants.
-- The synthetic split-declaration manifest passed both piece/performance and optional performer separation checks.
-- An installable wheel was built with an isolated build backend, installed into a separate virtual environment,
-  and its `piano-eval` command ran from outside the source directory.
-- Input/report schema, overwrite protection, non-finite inputs, pickle refusal, explicit missingness,
-  quaternion sign equivalence, unchanged input arrays, per-second derivative units, reference-assigned contact
-  and aggregation arithmetic are covered by tests.
+- 64 unit and integration tests cover arithmetic metrics, per-joint worst-rotation localization, fingering-agnostic frame and note-window contact (`any_finger_contact`, `note_event_contact`), adjacent-finger lateral crossover (`hand_geometry`), dorsal palm-normal upward tilt & angular deviation (`palm_orientation`), strict input/metadata contracts, and multi-performance micro/macro aggregation.
+- CLI smoke tests evaluate `identical`, `floating`, `jitter`, `wrong_hand`, `alt_fingering`, `finger_crossover`, and `wrist_roll` synthetic variants, plus split-manifest validation.
+- Input/report schema, overwrite protection, non-finite inputs, pickle refusal, explicit missingness, quaternion sign equivalence, unchanged input arrays, per-second derivative units, and SHA-256 provenance digests are covered by automated assertions.
 
-## Expected negative-control behavior
+## Expected negative-control & diagnostic behavior
 
 | Synthetic condition | Expected observation |
 |---|---|
-| Identical arrays | Zero reference pose error, 100% reference-assigned contact in eligible samples; **no overall pass/quality claim** |
-| Floating 10 mm | Target-key surface contact falls to 0 under the example's 2 mm tolerance |
-| Alternating 4 mm jitter | Derivative jerk strongly increases relative to the same reference trajectory |
-| Wrong-hand label | Fingering/hand label comparison exposes the error even if the unchanged geometric trajectory still matches |
-| Static raised fingertip | Low jerk does not hide missing target-key contact |
-| Missing collision audit | `not_measured`, never “0 collisions” |
+| Identical arrays | Zero reference pose/orientation error, 100% assigned & fingering-agnostic contact, 0% finger crossover; **`overall_pass` remains `null`** |
+| Floating 10 mm | Both `assigned_contact` and `any_finger_contact` / `note_event_contact` fall to `0` under the example's `2.0 mm` tolerance |
+| Alternating 4 mm jitter | Time-normalized derivative jerk strongly increases relative to the reference trajectory |
+| Wrong-hand label | `fingering` / `hand_accuracy` exposes the label error even when geometric trajectories match |
+| Valid alternative fingering (`alt_fingering`) | `assigned_contact` and `exact_accuracy` drop to `0`, while **`any_finger_contact` (`1.0`), `same_hand_surface_contact_ratio` (`1.0`), and `note_event_contact` (`1.0`)** credit the accurate key press |
+| Non-thumb crossover (`finger_crossover`) | `hand_geometry` exposes lateral index-over-middle X inversion (`non_thumb_crossover_count > 0`) |
+| Excessive palm tilt (`wrist_roll`) | `palm_orientation` exposes `> 90°` dorsal tilt (`inverted_over_90_deg_count > 0`) and `100°` angular deviation against reference |
+| Missing collision or event tracks | `not_measured`, never fabricated zeros |
 
-The fixture is an invented arithmetic trajectory, not a song or a plausible pianist animation. Its numeric scores
-must not be cited as AiPiano's real-model performance. No real recordings, model checkpoints, proprietary assets
-or private reports were used in these tests.
+The synthetic fixture is an invented arithmetic trajectory, not a musical performance or recorded motion. Its numeric scores must not be cited as real system performance. No recordings, model checkpoints, datasets, proprietary assets, or private reports were used in these tests.
 
 ## CI and reproducibility
 
-The repository includes a read-only GitHub Actions workflow for Python 3.9 / 3.12 with NumPy 2.0.2.
-Check the actual Actions run for its status; local success is not automatically claimed as CI success.
-Action references are pinned to commit IDs. Tests and the scorer require no secrets or online model service.
-
-Not validated here: Blender/C4D export adapters, real model accuracy, live rig/skin geometry, human ratings,
-all future dependency versions, or end-to-end deployment performance.
+The repository includes a read-only GitHub Actions workflow (`.github/workflows/tests.yml`) running on Python 3.9 (`ubuntu-24.04`) and Python 3.12 (`ubuntu-latest`). Action references are pinned to commit SHAs, and tests require no network access, secrets, or external datasets.

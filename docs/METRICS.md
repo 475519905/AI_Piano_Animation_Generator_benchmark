@@ -1,83 +1,82 @@
-# 指标定义（v0.1.0）
+# Metric Definitions (v0.2.0)
 
-所有指标按独立完整演奏报告；默认不输出总分、排名或布尔合格结论。输入单位为米。
-`T` 是帧数，`J` 是声明的点/关节数；预测和参考使用同一时间轴、坐标、ID 顺序。
+> Language: **English** | [简体中文](METRICS.zh-CN.md)
 
-## 1. 位置误差：不要混用 RMSE 和点距离
+All metrics are reported per complete independent performance. By design, the scorer emits no composite score, leaderboard rank, or boolean pass/fail verdict (`overall_pass: null`, `overall_score: null`). Canonical position inputs are in **meters** (`keyboard_x_right_y_away_z_up`); `T` is frame count and `J` is matched point/joint count on a shared uniform clock.
 
-令 `d[t,j,c] = predicted[t,j,c] - reference[t,j,c]`。
+## 1. Position error: never conflate coordinate RMSE with 3D point distance
 
-- `coordinate_rmse_mm = 1000 * sqrt(sum(d²)/(3*T*J))`。
-- `mean_point_error_mm = 1000 * sum(norm(d[t,j,:]))/(T*J)`。
-- 三维点距离另报均值、p50、p95、max 及样本数。
+Let `d[t, j, c] = predicted[t, j, c] - reference[t, j, c]` for axis `c in {0, 1, 2}`:
 
-当点就是同名骨骼关节时，第二项是本坐标协议下**未对齐**的 MPJPE；
-不是根节点对齐、尺度对齐或 Procrustes 对齐的结果。三个轴各错 1 mm 时，
-坐标 RMSE 是 1 mm，三维点误差是 sqrt(3) mm，不能使用同一名称宣传。
+- `coordinate_rmse_mm = 1000 * sqrt(sum(d^2) / (3 * T * J))`
+- `mean_point_error_mm = 1000 * sum(norm(d[t, j, :])) / (T * J)`
+- `point_distance_mm` additionally reports `mean`, `p50`, `p95`, `max`, and `count` of Euclidean 3D point distances.
 
-Micro RMSE 先汇总平方误差与坐标数，再开方；**不是各演奏 RMSE 的加权平均**。
-Macro RMSE 是每段完整演奏 RMSE 的等权均值，两者名称明确区分。
+When points correspond to named skeletal joints, `mean_point_error_mm` is **unaligned** MPJPE in the frozen keyboard frame—with no root translation removal, scale fit, or Procrustes alignment. If every axis errs by `1 mm`, `coordinate_rmse_mm` is `1 mm` whereas 3D point distance is `sqrt(3) mm`; never report one under the name of the other.
 
-## 2. 旋转误差
+In multi-performance aggregation:
+- **Micro RMSE** sums squared coordinate errors and coordinate counts across performances before taking `sqrt`—it is **not** a weighted average of per-song RMSEs.
+- **Macro RMSE** weights each complete performance equally.
 
-四元数顺序为 `(x,y,z,w)`，在副本上归一化：
-`theta = 2 * acos(clip(abs(dot(q_pred,q_ref)),0,1))`，转成度。
-绝对点积使 `q` 与 `-q` 代表同一旋转。零/近零或无法有限归一化的四元数拒绝输入。
-报告不改变原数组；无参考旋转则 `not_measured`。
+## 2. Rotation error and worst-joint localization
 
-## 3. 指法与时序
+Quaternions use `(x, y, z, w)` order and are normalized on a copy (input arrays are never mutated):
 
-手指标签：右手拇指至小指 0–4，左手拇指至小指 5–9。
-参考必须是 0–9，预测允许 -1 表示弃权。弃权计入错误和覆盖率，不能靠漏预测提高准确率。
+`theta_deg = degrees(2 * arccos(clip(|dot(q_pred, q_ref)|, 0, 1)))`
 
-- 指法准确率：相同事件 ID 上标签相等的数量 / 全部参考事件。
-- 左右手准确率：双方 `label // 5` 相等；预测弃权仍为错误。
-- 混淆矩阵：参考 10 行，预测 0–9 加弃权列，共 11 列。
-- Onset：相同事件 ID 的预测起始秒减参考起始秒；报告有符号均值、绝对偏差均值/p50/p95/max，单位 ms。
+The absolute dot product respects quaternion double cover (`q` and `-q` represent the same rotation). Zero or near-zero quaternions (`norm < 1e-12`) are rejected.
 
-这不是音符检测任务：不自动匹配音符，不把缺失/额外事件藏在最近邻匹配中；
-事件 ID/顺序不一致会拒绝。v0.1 不计算释键、踏板或替代指法合理性。
-正确演奏可以有不同于单一参考的合法指法，因此标签一致性不能单独代表可演奏性。
+Because pooling multiple joints into a single mean can mask localized angular error on an individual joint, v0.2 additionally reports per-joint `p95` and `max` geodesic errors (`per_joint_p95_degrees`, `per_joint_max_degrees`) and identifies `worst_rotation_id`, `worst_joint_p95_degrees`, and `worst_joint_max_degrees` whenever `rotation_ids` are supplied.
 
-## 4. 参考指法条件下的接触代理（严格限定范围）
+## 3. Fingering and onset timing
 
-参考提供每帧每指是否应接触、目标键索引及键包围盒；这些不能从被测模型自己的接触声明反推。
-预测只提供实际求值指尖位置。键包围盒可以静态，或逐帧包含按键下沉。
+Canonical finger labels map right thumb..little to `0..4` and left thumb..little to `5..9`. Reference labels must lie in `0..9`; predictions may additionally emit `-1` for explicit abstention. Abstentions count as errors in the denominator while lowering `prediction_coverage`—accuracy cannot be inflated by skipping notes.
 
-对有效参考接触：
-- XY：指尖 X/Y 均位于目标键最小/最大边界内；只满足 X 不算命中。
-- Z：指尖 Z 与键包围盒顶部 Z 的绝对差不超过预先声明的 `contact_tolerance_mm`。
-- 同时满足 XY 与 Z 才计入 `surface_contact_ratio`。
-- `target_key_point_penetration_mm` 在 XY 内计算 `max(key_top_z-tip_z,0)*1000`。
+- `exact_accuracy`: exact label matches on aligned `event_ids` divided by total reference events.
+- `hand_accuracy`: matching hand (`label // 5`) divided by total reference events (abstentions count as wrong).
+- `confusion_reference_rows_prediction_columns_0_to_9_then_abstain`: `10 x 11` integer matrix.
+- `onset_timing`: `predicted_start_s - reference_start_s` on matched `event_ids`, reporting `signed_mean_ms` plus `mean`, `p50`, `p95`, and `max` absolute error in milliseconds.
 
-**这只是指尖点—目标键轴对齐包围盒顶面的代理，不是皮肤/指尖体积与真实键面的碰撞检测。**
-白键非矩形、黑白键重叠、指腹半径、侧面擦碰、自碰撞、非活动指触到其他键均不能靠它认证。
-参考指定的手指与模型采用的合法替代手指不同，也会产生代理错误。
-要评估任意手指完成 MIDI 键事件，应另外实现独立的音符级几何匹配；v0.1 未实现。
+This is not an unaligned note-transcription matcher: mismatched or reordered `event_ids` are rejected outright.
 
-无参考接触样本时返回 `not_measured`，不是 100% 命中。
-没有 XY 内样本时穿入深度统计也为缺失，不默认成 0。
-完整网格碰撞一律单独标记为未测；不能把该代理冠名“无穿模率”。
-示例使用 2 mm 仅为算术演示，**不是通用验收标准**。
+## 4. Key-contact proxies: reference-assigned vs. fingering-agnostic (v0.2)
 
-## 5. 运动变化与持键 jerk
+Key geometry `key_bounds_m` provides static `(K, 2, 3)` or dynamic per-frame `(T, K, 2, 3)` axis-aligned `[min_xyz, max_xyz]` boxes in meters. A fingertip `tip = (x, y, z)` achieves surface contact with target key `k` at frame `t` iff:
 
-均匀帧间隔 `dt=1/fps`，对原始轨迹不隐式滤波：
-- `speed = norm(diff(position))*1000*fps`，mm/s；
-- `acceleration = norm(diff(position,n=2))*1000*fps²`，mm/s²；
-- `jerk = norm(diff(position,n=3))*1000*fps³`，mm/s³。
+1. **XY containment**: `min_x <= x <= max_x` and `min_y <= y <= max_y` (X-only alignment never counts as a hit), and
+2. **Z surface proximity**: `|z - max_z| <= contact_tolerance_mm / 1000`, where `contact_tolerance_mm` must be explicitly declared in `metadata.json` (the synthetic example's `2.0 mm` is an illustration, not a universal standard).
 
-三阶差分使用 4 个样本。持键 jerk 只纳入这 4 个样本全为参考持键状态的区间；
-样本不足/没有这样的区间，输出缺失。普通 jerk 包含起音/释键阶段，两者不可混报。
+Three complementary contact scopes are reported:
 
-按秒计消除了简单的单位差异，**并不保证不同采样率、滤波/插值策略所得统计完全相同**。
-低 jerk 可能只是僵硬/静止，强起音本来就可能有较大加速度。只能联合其他测量与人工评审解释。
+- **`assigned_contact` (reference-finger conditional)**: checks whether the exact reference-assigned finger `(t, f_ref)` touches `contact_key[t, f_ref]`, plus `target_key_point_penetration_mm` (`max(max_z - z, 0) * 1000` inside XY).
+- **`any_finger_contact` (frame-level fingering-agnostic, v0.2)**: deduplicates active reference obligations `(t, k)` from `(contact_mask, contact_key)` and checks whether **any** of the 10 predicted fingertips contacts key `k` at frame `t`. Also reports `same_hand_surface_contact_ratio` (any finger from the reference hand) and `xy_matched_min_vertical_error_mm`. Valid alternative fingerings score low on `assigned_contact` while remaining high on `any_finger_contact`.
+- **`note_event_contact` (note-window fingering-agnostic, v0.2)**: requires only `(event_start_s, event_end_s, event_key, key_bounds_m)`—no reference finger labels or per-frame `contact_mask` needed. For each note window overlapping at least one sampled timestamp (`time_s in [start, end]`), reports `event_hit_ratio` (target key contacted on `>= 1` frame in the window), `onset_frame_hit_ratio` (hit on the first sampled frame of the window), `active_window_frame_contact_ratio`, and `unsampled_events`. Note: `event_end_s` should represent physical key release rather than pedaled acoustic decay.
 
-## 6. 缺失、无效与汇总
+All three are point-to-AABB-top proxies and never certify skin-to-key mesh collision (`full_mesh_collision: not_measured`).
 
-- 没有数据：`status=not_measured` + 原因/样本数，数值不伪填为 0。
-- 时间/ID 不一致、NaN/Inf、错误单位、非法键索引等：拒绝评测，不能继续打印“通过”。
-- Micro 按点/事件/有效接触计数汇总，Macro 每个完整演奏等权。
-- 汇总报告同时标注 measured/missing performance 数量，不平均 p95 等分位数。
-- 不允许同一 performance 的任意片段重复参与 Macro；同一组须保持帧率、阶段、指法条件、split、后处理和接触容差一致。
-- 本版不提供 FID、分布相似性、关节生理安全性或统一“自然度分数”。
+## 5. Temporal derivatives and held-key jerk
+
+With uniform frame step `dt = 1 / fps` and no implicit smoothing:
+
+- `speed = norm(diff(p, n=1)) * 1000 * fps` (`mm/s`)
+- `acceleration = norm(diff(p, n=2)) * 1000 * fps^2` (`mm/s^2`)
+- `jerk = norm(diff(p, n=3)) * 1000 * fps^3` (`mm/s^3`)
+
+Third differences span 4 consecutive samples. `held_jerk` restricts evaluation strictly to 4-frame windows where `contact_mask` is continuously `True` for that finger; sequences without 4-frame holds report `not_measured`. Time-normalized units remove trivial frame-step scaling but do not make statistics invariant across different sampling rates or interpolation filters. Low jerk alone can merely reflect frozen/stiff hands.
+
+## 6. Geometric hand and palm-orientation diagnostics (v0.2)
+
+- **`hand_geometry` (adjacent-finger lateral X-order crossover)**:
+  In `keyboard_x_right_y_away_z_up` with palms facing the keys, anatomical left-to-right (`+X`) finger order is `0, 1, 2, 3, 4` (`Thumb..Little`) on the right hand and `9, 8, 7, 6, 5` (`Little..Thumb`) on the left hand. For each adjacent pair `(left_slot, right_slot)`, lateral crossover depth is `max(0, x[left_slot] - x[right_slot]) * 1000` (`mm`).
+  - **Non-thumb adjacent pairs** (`(1,2), (2,3), (3,4), (9,8), (8,7), (7,6)`): reported separately (`non_thumb_crossover_ratio`, `non_thumb_active_crossover_depth_mm`) and, when `contact_mask` is available, conditionally during simultaneous two-finger holds (`simultaneous_contact_non_thumb_crossover`).
+  - **Thumb-index pairs** (`(0,1), (6,5)`): reported descriptively (`thumb_index_crossover_ratio`), since thumb-under and finger-over crossings occur naturally in scale and arpeggio passages.
+- **`palm_orientation` (dorsal palm-normal upward tilt & angular deviation)**:
+  Given optional `palm_normals` `(T, 2, 3)` (`[right_hand, left_hand]` outward dorsal palm normals), measures:
+  - `dorsal_tilt_from_up_degrees`: `degrees(arccos(clip(n_hat . +Z, -1, 1)))` (`0°` = level dorsal-up palm, `> 60°` = `sideways_over_60_deg_ratio`, `> 90°` = supinated/inverted palm `inverted_over_90_deg_ratio`).
+  - `reference_angular_drift_degrees`: when reference `palm_normals` are also supplied, measures `degrees(arccos(clip(n_pred . n_ref, -1, 1)))` and `drift_over_30_deg_ratio` between predicted and reference palm orientations.
+
+## 7. Missingness, validation failures, and aggregation
+
+- Absent optional inputs emit `{"status": "not_measured", "reason": ...}`—never synthetic zeros.
+- Timeline/ID mismatches, `NaN`/`Inf`, zero norms, out-of-range keys, or mixed protocol metadata raise `ValueError` immediately.
+- `aggregate` reports both `measured_performances` and `missing_performances` per metric, computes micro metrics from pooled numerators/denominators, computes macro metrics as equal-weight means over complete performances, and never averages percentiles (`p95`).
