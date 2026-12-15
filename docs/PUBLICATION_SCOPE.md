@@ -1,23 +1,13 @@
-# Publication scope and provenance
+# Scope and License
 
-This is a standalone, model-independent evaluator implementation (initial MIT release `v0.1.0` on 2026-11-09; updated to `v0.2.0` on 2026-12-15).
-It contains mathematical measurement functions, explicit input validation, bilingual methodology documents (`English` and `简体中文`), and authored synthetic negative controls.
-It contains **no** training code, model architecture details, datasets, commit history from internal projects, or DCC assets.
+`AI_Piano_Animation_Generator_benchmark` (`ai-piano-evaluation`, `v0.2.0`) is a standalone, model-independent offline evaluation toolkit for 3D piano performance animation.
 
-Published:
-- reference position, rotation (with per-joint `p95`/`max` localization), fingering, and onset timing comparisons;
-- narrowly labeled reference-assigned (`assigned_contact`) and fingering-agnostic (`any_finger_contact`, `note_event_contact`) point-to-key-box proxies;
-- descriptive geometric diagnostics for adjacent-finger lateral crossover (`hand_geometry`) and dorsal palm-normal tilt & deviation (`palm_orientation`);
-- time-normalized motion derivatives, explicit `not_measured` reporting, and micro/macro aggregation rules;
-- split-declaration checks, synthetic negative controls, and automated tests.
+## Included in this repository
 
-Excluded:
-- inference, training, solver, or model architecture code, details, and weights;
-- datasets, songs, MIDI libraries, recordings, motion-capture corpora, and annotations;
-- characters, rigs, bone hierarchies, piano meshes/materials, renders, and commercial deliverables;
-- service endpoints, keys, accounts, internal network addresses, and deployment configuration;
-- proprietary research files and third-party implementation source.
+- **Core evaluator (`piano_eval`)**: reference position, rotation (with per-joint `p95`/`max` localization), fingering, and onset timing metrics; reference-assigned (`assigned_contact`) and fingering-agnostic (`any_finger_contact`, `note_event_contact`) key-contact metrics; hand geometry (`hand_geometry`) and dorsal palm-orientation (`palm_orientation`) diagnostics; time-normalized motion derivatives; micro/macro multi-performance aggregation; and split-manifest validation.
+- **CLI & synthetic fixtures**: `piano-eval` command-line interface, deterministic synthetic fixture generator (`examples/generate_synthetic.py`), example split manifest, and automated unit/integration tests.
+- **Documentation**: bilingual protocol and metric specifications (`English` and `简体中文`), data contract, DCC adapter checklist, and verification notes.
 
-The MIT license covers the newly authored files in this repository; it does not license any excluded data, models, or third-party assets. NumPy remains under its upstream license.
+## License
 
-No model or dataset was benchmarked for this release. Passing automated tests means the covered arithmetic and validation contracts behaved as specified, not that any animation system is accurate, natural, anatomically safe, or ready for production.
+All files in this repository are licensed under the [MIT License](../LICENSE). Runtime dependency `numpy` remains under its upstream license.

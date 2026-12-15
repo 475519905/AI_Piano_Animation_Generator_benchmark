@@ -1,4 +1,4 @@
-"""Independent, model-free piano animation measurements. SI inputs; no alignment."""
+"""Model-free piano animation metrics (SI units, no alignment)."""
 import numpy as np
 
 # Canonical keyboard +X ordering (low-to-high pitch, left-to-right for the seated pianist):
@@ -112,7 +112,7 @@ def temporal_motion(positions_m, fps, held_mask=None):
         raise ValueError('positions must be nonempty (T,J,3)')
     if isinstance(fps, bool) or not np.isfinite(fps) or fps <= 0:
         raise ValueError('fps must be positive and finite')
-    out = {'status': 'measured', 'fps': float(fps), 'interpretation': 'descriptive; lower is not always better'}
+    out = {'status': 'measured', 'fps': float(fps)}
     for order, name, unit in [(1, 'speed', 'mm/s'), (2, 'acceleration', 'mm/s^2'), (3, 'jerk', 'mm/s^3')]:
         delta = np.diff(p, n=order, axis=0) * (1000 * float(fps) ** order)
         out[name] = summary(np.linalg.norm(delta, axis=-1), unit)
@@ -129,7 +129,7 @@ def temporal_motion(positions_m, fps, held_mask=None):
         jerk = np.linalg.norm(np.diff(p, n=3, axis=0), axis=-1) * (1000 * float(fps) ** 3)
         out['held_jerk'] = summary(jerk[valid], 'mm/s^3')
     else:
-        out['held_jerk'] = {'status': 'not_measured', 'reason': 'no independent held-contact reference mask'}
+        out['held_jerk'] = {'status': 'not_measured', 'reason': 'no held-contact reference mask'}
     return out
 
 
@@ -169,7 +169,7 @@ def _validate_tolerance(tolerance_mm):
 
 
 def assigned_contact(tips_m, expected_mask, expected_key, key_bounds_m, tolerance_mm):
-    """Reference-assigned point-to-key-box proxy, NOT full mesh collision."""
+    """Reference-assigned fingertip-to-key-box contact metrics."""
     tips, bounds, frame, finger, k = _validate_contact_inputs(tips_m, expected_mask, expected_key, key_bounds_m, tolerance_mm)
     if not len(k):
         return {'status': 'not_measured', 'reason': 'no reference-assigned contacts', 'eligible_contacts': 0}
@@ -185,8 +185,7 @@ def assigned_contact(tips_m, expected_mask, expected_key, key_bounds_m, toleranc
             'surface_hit_count': int(hit.sum()), 'xy_inside_ratio': float(inside_xy.mean()),
             'surface_contact_ratio': float(hit.mean()), 'tolerance_mm': float(tolerance_mm),
             'absolute_vertical_error_mm': summary(np.abs(signed_mm), 'mm'),
-            'target_key_point_penetration_mm': summary(penetration, 'mm'),
-            'full_mesh_collision': {'status': 'not_measured', 'reason': 'box-point proxy cannot certify skin/key/self collision'}}
+            'target_key_point_penetration_mm': summary(penetration, 'mm')}
 
 
 def any_finger_contact(tips_m, expected_mask, expected_key, key_bounds_m, tolerance_mm):
@@ -279,12 +278,11 @@ def note_event_contact(tips_m, time_s, event_start_s, event_end_s, event_key, ke
             'event_hit_ratio': float(event_hits / sampled),
             'onset_frame_hit_ratio': float(onset_hits / sampled),
             'active_window_frame_contact_ratio': float(window_hit_frames / window_total_frames),
-            'tolerance_mm': float(tolerance_mm),
-            'scope_note': 'event_end_s should reflect physical key release rather than pedaled acoustic decay'}
+            'tolerance_mm': float(tolerance_mm)}
 
 
 def hand_geometry(tips_m, contact_mask=None):
-    """Descriptive lateral fingertip X-order crossover audit in canonical keyboard frame."""
+    """Lateral fingertip X-order crossover metrics in canonical keyboard frame."""
     tips = numeric(tips_m, 'fingertips', 3)
     if tips.shape[1:] != (10, 3) or not tips.shape[0]:
         raise ValueError('fingertips must be nonempty (T,10,3)')
@@ -308,9 +306,8 @@ def hand_geometry(tips_m, contact_mask=None):
             sim_nt = {'status': 'not_measured', 'reason': 'no simultaneous adjacent non-thumb reference contacts',
                       'eligible_pair_frames': 0}
     else:
-        sim_nt = {'status': 'not_measured', 'reason': 'no independent contact_mask supplied'}
+        sim_nt = {'status': 'not_measured', 'reason': 'contact_mask not supplied'}
     return {'status': 'measured',
-            'interpretation': 'descriptive; thumb-index crossings occur in scale/arpeggio passages, whereas non-thumb inversions during simultaneous holds indicate geometric crossover',
             'non_thumb_pair_frames': int(nt_inv_mm.size),
             'non_thumb_crossover_count': int(nt_crossed.sum()),
             'non_thumb_crossover_ratio': float(nt_crossed.mean()),

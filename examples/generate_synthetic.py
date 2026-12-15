@@ -1,4 +1,4 @@
-"""Generate arithmetic fixtures only: no music, recorded motion, assets or model."""
+"""Generate synthetic evaluation fixtures and negative-control variants."""
 from pathlib import Path
 import argparse, json
 import numpy as np
@@ -48,8 +48,8 @@ def fixture(fps=30, frames=90):
     metadata = dict(
         schema_version=1,
         sample_id='synthetic-001',
-        piece_group='invented-pattern-A',
-        performance_id='invented-performance-A',
+        piece_group='synthetic-piece-A',
+        performance_id='synthetic-performance-A',
         coordinate_calibration_id='synthetic-keyboard-v1',
         postprocessing='none',
         position_unit='m',

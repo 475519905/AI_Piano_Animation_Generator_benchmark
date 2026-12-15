@@ -30,20 +30,20 @@ def validate_metadata(meta):
         raise ValueError('metadata schema_version must be 1')
     allowed = {'schema_version','sample_id','piece_group','performance_id','coordinate_calibration_id','postprocessing','position_unit','coordinate_frame','finger_order','split','stage','conditioning','sampling_unit','fps','contact_tolerance_mm'}
     if set(meta) - allowed:
-        raise ValueError('unknown metadata fields; do not pass service configuration or credentials')
+        raise ValueError(f'unknown metadata fields: {sorted(set(meta) - allowed)}')
     for key in ('sample_id', 'piece_group', 'performance_id', 'coordinate_calibration_id', 'postprocessing'):
         if not isinstance(meta.get(key), str) or not meta[key].strip():
             raise ValueError(f'nonempty {key} required')
     if meta.get('position_unit') != 'm' or meta.get('coordinate_frame') != FRAME or meta.get('finger_order') != FINGERS:
-        raise ValueError('units/frame/finger order must match the published canonical contract')
+        raise ValueError('position_unit, coordinate_frame, or finger_order does not match canonical contract')
     if meta.get('split') not in ('train', 'validation', 'test'):
         raise ValueError('split must be train, validation or test')
     if meta.get('stage') not in ('raw_prediction', 'final_evaluated'):
-        raise ValueError('stage must disclose raw_prediction or final_evaluated')
+        raise ValueError('stage must be raw_prediction or final_evaluated')
     if meta.get('conditioning') not in ('predicted_fingering', 'reference_fingering', 'not_applicable'):
-        raise ValueError('conditioning must disclose whether reference fingering was supplied')
+        raise ValueError('conditioning must be predicted_fingering, reference_fingering, or not_applicable')
     if meta.get('sampling_unit') != 'full_performance':
-        raise ValueError('aggregation requires one full performance per sample')
+        raise ValueError('sampling_unit must be full_performance')
     fps = meta.get('fps')
     if isinstance(fps, bool) or not isinstance(fps, (int, float)) or not np.isfinite(fps) or fps <= 0:
         raise ValueError('fps must be a positive finite number')
@@ -53,12 +53,12 @@ def validate_metadata(meta):
 def evaluate(pred, ref, meta):
     fps = validate_metadata(meta)
     if set(pred) - PRED_KEYS or set(ref) - REF_KEYS:
-        raise ValueError('unknown array keys; check DATA_SPEC.md for spelling and role')
+        raise ValueError('unknown array keys in prediction or reference archive')
     if 'time_s' not in pred or 'time_s' not in ref:
         raise ValueError('both archives require time_s')
     t, rt = m.numeric(pred['time_s'], 'prediction time_s', 1), m.numeric(ref['time_s'], 'reference time_s', 1)
     if not len(t) or t.shape != rt.shape or not np.allclose(t, rt, rtol=0, atol=1e-9):
-        raise ValueError('timelines must match exactly; no hidden shift/interpolation')
+        raise ValueError('prediction and reference time_s must match exactly')
     if len(t) > 1 and not np.allclose(np.diff(t), 1 / fps, rtol=1e-6, atol=1e-9):
         raise ValueError('timestamps must be strictly increasing with declared uniform fps')
     for arrays in (pred, ref):
@@ -95,16 +95,16 @@ def evaluate(pred, ref, meta):
         fields = ('contact_mask', 'contact_key', 'key_bounds_m')
         if all(k in ref for k in fields):
             if 'contact_tolerance_mm' not in meta:
-                raise ValueError('explicit contact_tolerance_mm required; no universal default')
+                raise ValueError('contact_tolerance_mm is required in metadata')
             metrics['assigned_contact'] = m.assigned_contact(tips, *(ref[k] for k in fields), meta['contact_tolerance_mm'])
             metrics['any_finger_contact'] = m.any_finger_contact(tips, *(ref[k] for k in fields), meta['contact_tolerance_mm'])
         else:
-            metrics['assigned_contact'] = missing('independent reference contact/key geometry absent')
-            metrics['any_finger_contact'] = missing('independent reference contact/key geometry absent')
+            metrics['assigned_contact'] = missing('reference contact/key geometry absent')
+            metrics['any_finger_contact'] = missing('reference contact/key geometry absent')
         note_fields = ('event_start_s', 'event_end_s', 'event_key', 'key_bounds_m')
         if all(k in ref for k in note_fields):
             if 'contact_tolerance_mm' not in meta:
-                raise ValueError('explicit contact_tolerance_mm required; no universal default')
+                raise ValueError('contact_tolerance_mm is required in metadata')
             if 'event_ids' in ref:
                 eids = np.asarray(ref['event_ids'])
                 if eids.dtype.kind != 'U' or eids.shape != (len(np.asarray(ref['event_start_s'])),) or len(set(eids.tolist())) != len(eids) or any(not v for v in eids.tolist()):
@@ -124,13 +124,9 @@ def evaluate(pred, ref, meta):
         metrics['palm_orientation'] = m.palm_orientation(pred['palm_normals'], ref.get('palm_normals'))
     else:
         metrics['palm_orientation'] = missing('palm_normals absent from prediction archive')
-    metrics['full_mesh_collision'] = missing('not implemented; requires an independent evaluated-mesh audit')
-    metrics['human_plausibility'] = missing('requires preregistered blinded review; not inferred from numeric proxies')
     return {'schema_version': 1, 'tool_version': __version__, 'metadata': dict(meta),
             'runtime': {'python': sys.version.split()[0], 'numpy': np.__version__},
-            'frames': len(t), 'layout': layout, 'metrics': metrics,
-            'overall_pass': None, 'overall_score': None,
-            'warning': 'No universal pass threshold; a synthetic run is not a real-model benchmark.'}
+            'frames': len(t), 'layout': layout, 'metrics': metrics}
 
 
 def check_splits(rows, hold_out_performers=False):
@@ -153,9 +149,7 @@ def check_splits(rows, hold_out_performers=False):
             previous = groups.setdefault((key, value), row['split'])
             if previous != row['split']:
                 raise ValueError(f'split leakage declared for {key}: {value}')
-    return {'status': 'passed_declaration_check', 'samples': len(rows), 'group_keys': keys,
-            'proves_data_independence': False,
-            'limitation': 'Does not fingerprint recordings, detect mislabeled groups, or prove a test set was never viewed.'}
+    return {'status': 'passed', 'samples': len(rows), 'group_keys': keys}
 
 
 def aggregate(reports):
@@ -167,11 +161,11 @@ def aggregate(reports):
             raise ValueError('report schema/tool version mismatch')
         meta = r['metadata']; validate_metadata(meta)
         if meta['performance_id'] in seen:
-            raise ValueError('one report per performance; do not macro-average arbitrary clip fragments')
+            raise ValueError('duplicate performance_id in reports')
         seen.add(meta['performance_id'])
         signatures.add(tuple(meta.get(k) for k in ('fps', 'stage', 'conditioning', 'split', 'postprocessing', 'contact_tolerance_mm')))
     if len(signatures) != 1:
-        raise ValueError('fps/stage/conditioning/split/postprocessing/tolerance differ; report separately')
+        raise ValueError('reports have mismatched evaluation settings (fps, stage, conditioning, split, postprocessing, or contact_tolerance_mm)')
     agg_keys = ('pose', 'fingering', 'assigned_contact', 'any_finger_contact',
                 'note_event_contact', 'onset_timing', 'hand_geometry', 'palm_orientation')
     for key in agg_keys:
@@ -183,7 +177,7 @@ def aggregate(reports):
         result['status'] = 'measured'
         if key == 'pose':
             if len({tuple(r['layout']['point_ids']) for r in selected}) != 1:
-                raise ValueError('point schemas differ; do not pool incomparable marker sets')
+                raise ValueError('point_ids schemas differ across reports')
             result.update(micro_coordinate_rmse_mm=float(np.sqrt(sum(v['squared_coordinate_error_sum_m2'] for v in rows)/sum(v['coordinate_count'] for v in rows))*1000),
                           micro_mean_point_error_mm=sum(v['point_distance_sum_m'] for v in rows)/sum(v['point_count'] for v in rows)*1000,
                           macro_mean_point_error_mm=float(np.mean([v['mean_point_error_mm'] for v in rows])),
@@ -224,6 +218,4 @@ def aggregate(reports):
                           micro_inverted_over_90_deg_ratio=sum(v['inverted_over_90_deg_count'] for v in rows)/total,
                           macro_mean_dorsal_tilt_degrees=float(np.mean([v['dorsal_tilt_from_up_degrees']['mean'] for v in rows])))
         results['metrics'][key] = result
-    results['overall_pass'] = None
-    results['warning'] = 'Micro statistics pool counts/sums. Macro weights full performances equally. Percentiles are not averaged.'
     return results

@@ -1,20 +1,15 @@
-# Data contract v1 (Evaluator v0.2.0)
+# Data Contract v1 (Evaluator v0.2.0)
 
-The CLI reads **prediction.npz**, **reference.npz**, and **metadata.json**. NPZ loading uses
-`allow_pickle=False`; object arrays are rejected. There is no model/checkpoint loading.
-Unknown array or metadata keys are rejected to catch typos and accidental service-config input.
+The CLI reads **prediction.npz**, **reference.npz**, and **metadata.json**. NPZ loading uses `allow_pickle=False` and rejects object arrays. Unknown array or metadata keys are rejected to catch schema typos.
 
 ## Canonical conventions
 
-- Positions: meters, keyboard-local **right-handed** coordinates: X toward higher notes/right,
-  Y away from the seated pianist, Z upward (`keyboard_x_right_y_away_z_up`). Freeze the instrument calibration before evaluation.
-- Time: seconds in a shared clock. Uniform sampling at explicit `fps`. No automatic offset correction,
-  interpolation, crop, root alignment, scale fit or dynamic time warping.
+- Positions: meters, keyboard-local **right-handed** coordinates: X toward higher notes/right, Y away from the seated pianist, Z upward (`keyboard_x_right_y_away_z_up`). Freeze the instrument calibration before evaluation.
+- Time: seconds in a shared clock, uniformly sampled at explicit `fps`. No automatic offset correction, interpolation, crop, root alignment, scale fit, or dynamic time warping.
 - Finger slots and labels: right thumb/index/middle/ring/little = `0..4`, left thumb..little = `5..9`.
 - Palm normal slots: `[0, 1]` = `[right_hand, left_hand]` outward dorsal palm normals (pointing toward `+Z` when palms face the keyboard).
-- Each sample is one complete performance under the declared protocol, not a conveniently selected clip.
-- `T` = frames, `J` = chosen matched points, `B` = matched rotations, `N` = aligned note events, `K` = keys.
-  Key index order must be fixed by your adapter and reference generation; the scorer does not infer MIDI pitch mapping.
+- Each sample represents one complete performance under the declared protocol.
+- `T` = frames, `J` = chosen matched points, `B` = matched rotations, `N` = aligned note events, `K` = keys. Key index order is fixed by the adapter and reference generator; the scorer does not infer MIDI pitch mapping.
 
 ## Arrays
 
@@ -36,18 +31,13 @@ Unknown array or metadata keys are rejected to catch typos and accidental servic
 | `contact_key` | not allowed | optional | integer `(T,10)`, `-1` inactive, `0..K-1` active |
 | `key_bounds_m` | not allowed | optional | numeric `(K,2,3)` or `(T,K,2,3)`, min corner then max corner |
 
-Include fingertip positions in `points_m` with explicit IDs if you want their reference position errors.
-`fingertips_m` is used for descriptive temporal derivatives, `hand_geometry` crossover checks, and reference-assigned / fingering-agnostic key-contact proxies (`assigned_contact`, `any_finger_contact`, `note_event_contact`).
-Frames or note sets with no eligible reference contacts yield `not_measured`, not a perfect contact score.
-Point, rotation, palm-normal, and event modalities without the required arrays are explicitly `not_measured`.
+Include fingertip positions in `points_m` with explicit IDs to compute their reference position errors. `fingertips_m` is used for temporal derivatives, `hand_geometry` crossover checks, and key-contact metrics (`assigned_contact`, `any_finger_contact`, `note_event_contact`). Frames or note sets with no eligible reference contacts emit `not_measured`. Point, rotation, palm-normal, and event modalities without the required arrays emit `not_measured`.
 
-Static key boxes are only an approximation. If the key moves, export per-frame bounds.
-A tilted or nonrectangular key/skin cannot be faithfully represented by these boxes; do not label the
-result full mesh collision. Reference contact masks must not be copied from the tested system's own output.
+Use per-frame `key_bounds_m` `(T, K, 2, 3)` when keys animate; static `(K, 2, 3)` boxes assume fixed key geometry. Derive reference `contact_mask` independently from the reference annotation.
 
 ## Metadata
 
-Required fields are shown by `examples/generate_synthetic.py`:
+Required fields (see `examples/generate_synthetic.py`):
 
 ```json
 {
@@ -71,14 +61,10 @@ Required fields are shown by `examples/generate_synthetic.py`:
 
 - `stage`: `raw_prediction` or `final_evaluated`.
 - `conditioning`: `predicted_fingering`, `reference_fingering`, or `not_applicable`.
-- `contact_tolerance_mm` is mandatory **when measuring any key-contact proxy**, chosen and frozen by the study.
-  The example's `2.0 mm` is arbitrary, not a recommended universal standard.
-- `postprocessing` should identify a fixed version/config; use separate reports for different variants.
-- Use anonymized IDs in public metadata. Never add service credentials or personal paths.
+- `contact_tolerance_mm`: required when measuring any key-contact metric.
+- `postprocessing`: identifies a fixed configuration; generate separate reports for different variants.
 
-Reports include input SHA-256, evaluator-source SHA-256, Python/NumPy versions, counts and explicit missingness.
-Input hashes are checked before and after evaluation; changing an input during evaluation is an error.
-Hashes identify bytes; they do not establish data rights, absence of leakage or scientific validity.
+Reports include input SHA-256 digests, evaluator-source SHA-256, Python/NumPy versions, sample counts, and explicit `not_measured` entries. Input hashes are verified before and after evaluation so mid-run file changes raise an error.
 
 ## Batch aggregation
 
@@ -86,21 +72,16 @@ Hashes identify bytes; they do not establish data rights, absence of leakage or 
 piano-eval aggregate report-a.json report-b.json --output aggregate.json
 ```
 
-Do not aggregate negative-control variants as if they were different performances from a benchmark.
-The generator deliberately uses the same `performance_id` for variants, so pooling them is rejected.
-Use one report per real full performance. Common fps/stage/conditioning/split/postprocessing/tolerance are required.
-Reports must be from the same tool version. Pose pools also require matching point schemas.
-Micro results use sums/counts; macro results weight performances equally; missing counts remain visible.
+Aggregate one report per distinct `performance_id` (duplicate `performance_id` entries, such as synthetic variants of the same sequence, are rejected). Pooled reports must share the same tool version, `fps`, `stage`, `conditioning`, `split`, `postprocessing`, and `contact_tolerance_mm`; pose aggregation also requires matching point schemas. Micro results pool numerators and denominators; macro results weight each performance equally while reporting missing counts.
 
 ## Split declaration check
 
-Create a list of `{sample_id,piece_group,performance_id,split}` records, optionally `performer_id`:
+Create a list of `{sample_id, piece_group, performance_id, split}` records (optionally including `performer_id`):
 
 ```sh
 piano-eval check-splits split-manifest.json --output split-check.json
-# If claiming generalization to unseen performers:
+# To enforce disjoint performers across splits:
 piano-eval check-splits split-manifest.json --hold-out-performers --output performer-check.json
 ```
 
-Any piece group or performance reused across splits is rejected. Performer overlap is rejected only with the explicit flag.
-This checks declarations, **not** file-level similarities, hidden training exposure or whether a "sealed" test set was viewed.
+Any `piece_group` or `performance_id` reused across splits is rejected. With `--hold-out-performers`, `performer_id` overlap across splits is also rejected.

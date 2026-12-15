@@ -1,4 +1,4 @@
-"""Offline CLI. No network, credentials, model loading, or pickle decoding."""
+"""Offline CLI for evaluating, aggregating, and validating piano animation benchmarks."""
 import argparse, hashlib, json, sys
 from pathlib import Path
 import numpy as np
